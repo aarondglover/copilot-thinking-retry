@@ -166,6 +166,25 @@ And it is demonstrably fixable — because other projects closed it:
 - [router-for-me/CLIProxyAPI#7382](https://github.com/router-for-me/CLIProxyAPI/issues/7382) — closed
 - [BaaRai/ARTEX#181](https://github.com/BaaRai/ARTEX/issues/181) — closed
 
+### Related BYOK failures on the same client
+
+Not the same error text, but the same client mishandling BYOK history and state, reported alongside it:
+
+| Report | Opened | What it establishes |
+|---|---|---|
+| [github/copilot-cli#4950](https://github.com/github/copilot-cli/issues/4950) | 2026-09-23 | Forced greedy sampling degenerates reasoning models; oversized reasoning overflows the context and the session either hangs with no error, or ends with a **contentless reasoning-only** response and goes idle |
+| [github/copilot-cli#4680](https://github.com/github/copilot-cli/issues/4680) | 2026-09-01 | The CLI substitutes an internal model id (`gpt-5.4-nano`) for the configured BYOK model — 401, session dies |
+| [github/copilot-cli#4413](https://github.com/github/copilot-cli/issues/4413) | 2026-08-09 → **closed** 2026-09-01 | The **inverse** failure: reasoning metadata that should have been scrubbed *survives* a warm `session.resume` and is emitted as an over-long `input[N].id` on the Responses wire |
+
+### The part that is hard to excuse
+
+`#4413` is the pair that matters, because both bugs live in the same replay/sanitisation path — in opposite directions:
+
+- **`#4413` (fixed, Sept 2026):** stale reasoning metadata that should have been removed was **kept**.
+- **`#4946` (open, still):** required thinking blocks that should be kept are **missing**.
+
+So the sanitisation path was repaired in one direction and left broken in the other. Metadata leaking in was worth fixing in September; required metadata going missing has been open since then. Same machinery, opposite bug, one half done.
+
 So the situation, stated plainly: the cause is known, the trigger shape is documented down to the individual tool call, some maintainers fixed it inside their gateways months ago, and the clients that *generate* the poisoned history still mostly haven't. Instead of a fix, the workaround is: an extension that notices the session has died and tells the model to carry on.
 
 That is a bad place to be. A 400 that kills an interactive session is not a cosmetic bug, and "delete your conversation and start again" is not a recovery strategy. If you are hitting this, open or upvote an issue against the thing that produced it — and if you maintain a client or a proxy, preserve the thinking block on replay. The reports above contain everything needed to reproduce it.
