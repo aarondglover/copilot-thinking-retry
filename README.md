@@ -145,6 +145,31 @@ Remove-Item -Recurse -Force "$env:USERPROFILE\.copilot\extensions\thinking-retry
 rm -rf ~/.copilot/extensions/thinking-retry
 ```
 
+## Reported upstream — and still open
+
+This is not an obscure edge case. It is not a mystery. The exact error text, and in several cases the exact mechanism, has been written up repeatedly since **April 2026**. These are all **open**:
+
+| Report | Opened | What it establishes |
+|---|---|---|
+| [github/copilot-cli#4946](https://github.com/github/copilot-cli/issues/4946) | 2026-09-23 | The exact 400 **in Copilot CLI**, after a background shell completion notification |
+| [cline/cline#14965](https://github.com/cline/cline/issues/14965) | 2026-10-09 | Names the mechanism outright: *replays `tool_use`-only assistant turns with no reasoning block* |
+| [microsoft/vscode#341934](https://github.com/microsoft/vscode/issues/341934) | 2026-10-16 | An auto-inserted `read_powershell` history entry with no reasoning breaks every later BYOK request |
+| [yetone/magpie#4024](https://github.com/yetone/magpie/issues/4024) | 2026-10-28 | Same error through a gateway |
+| [openai/openai-agents-js#2110](https://github.com/openai/openai-agents-js/issues/2110) | 2026-11-02 | DeepSeek thinking-mode tool calls fail with 400 after reasoning is dropped |
+| [laurent22/joplin#16780](https://github.com/laurent22/joplin/issues/16780) | 2026-10-07 | Same failure in a completely unrelated application |
+| [Wei-Shaw/sub2api#5603](https://github.com/Wei-Shaw/sub2api/issues/5603) | 2026-08-13 | Same failure after multi-turn conversations |
+| [deepseek-ai/awesome-deepseek-agent#63](https://github.com/deepseek-ai/awesome-deepseek-agent/issues/63) | 2026-05-06 | Same failure tracked in DeepSeek's own ecosystem repo |
+| [leechen298/cc-use#1](https://github.com/leechen298/cc-use/issues/1) | 2026-04-29 | The *identical* error text, eight months ago |
+
+And it is demonstrably fixable — because other projects closed it:
+
+- [router-for-me/CLIProxyAPI#7382](https://github.com/router-for-me/CLIProxyAPI/issues/7382) — closed
+- [BaaRai/ARTEX#181](https://github.com/BaaRai/ARTEX/issues/181) — closed
+
+So the situation, stated plainly: the cause is known, the trigger shape is documented down to the individual tool call, some maintainers fixed it inside their gateways months ago, and the clients that *generate* the poisoned history still mostly haven't. Instead of a fix, the workaround is: an extension that notices the session has died and tells the model to carry on.
+
+That is a bad place to be. A 400 that kills an interactive session is not a cosmetic bug, and "delete your conversation and start again" is not a recovery strategy. If you are hitting this, open or upvote an issue against the thing that produced it — and if you maintain a client or a proxy, preserve the thinking block on replay. The reports above contain everything needed to reproduce it.
+
 ## Status
 
-This exists because the correct fix belongs upstream. If you're hitting this error, it's worth reporting to whoever provides your endpoint — history replay should preserve thinking blocks for thinking-enabled models — and to GitHub if you believe the CLI's replay handling is at fault.
+This exists because the correct fix belongs upstream, and upstream has been slow. It is a workaround with a measured, narrow capability — see Limitations. It will stop being useful the day the replay path is fixed, and that is the outcome worth pushing for.
