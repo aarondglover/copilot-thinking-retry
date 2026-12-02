@@ -1,0 +1,164 @@
+// Survive the Anthropic-compatible "thinking block" 400 from a BYOK endpoint:
+//
+//  400 The `content[].thinking` in the thinking mode must be passed back to the API
+//
+// What was measured on 2026-12-01 in a real session (events.jsonl):
+//
+//   hook.start errorOccurred -> hook.end {errorHandling:"retry"} success:true
+//   assistant.turn_end
+//   session.error 400 ...thinking...
+//   (no second errorOccurred, no agentStop)
+//
+// So: `retry` is accepted but does not re-issue the call, and `agentStop` does
+// not fire after an error-aborted turn. The only lever left is the extension's
+// own session handle: send "continue" as a fresh user message once the failed
+// turn has unwound. That is what this file does.
+//
+// Known limits (measured, not assumed):
+//
+//  - Prompt mode (`copilot -p`) cannot be rescued. The process exits on the
+//    error before THINKING_CONTINUE_DELAY_MS elapses, so the nudge is armed and
+//    then dropped: a mock provider injecting one 400 logged "nudge 1/5 in
+//    250ms", never "nudge sent", and received exactly one request. Only a
+//    session that outlives the error (interactive) recovers.
+//  - This is mitigation, not a cure. The 400 is about replayed history; if the
+//    same replay is still missing its thinking blocks the continued turn fails
+//    again, up to THINKING_CONTINUE_MAX times.
+//  - `errorHandling` retry/skip/abort and the agent-stop block are all inert
+//    for this error class; they are kept only in case a later build honours
+//    them.
+//
+// Tunables (settings.json "env" or the shell):
+//   THINKING_CONTINUE_MAX       continues per session (default 5, 0 = off)
+//   THINKING_CONTINUE_DELAY_MS  pause before nudging (default 750)
+//   THINKING_CONTINUE_PROMPT    text to send (default "continue")
+//   THINKING_RETRY_ON_ERROR     "0" disables the (futile) retry decision
+//   THINKING_RULE_MAX           rule injections per session (default 3)
+//   THINKING_RULE_DISABLE       "1" stops the per-turn rule injection
+
+import { joinSession } from "@microsoft/copilot-sdk/extension";
+import { appendFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+const COPILOT_HOME = process.env.COPILOT_HOME || join(homedir(), ".copilot");
+const LOG_FILE = join(COPILOT_HOME, "thinking-retry.log");
+
+const CONTINUE_MAX = Math.max(0, Number(process.env.THINKING_CONTINUE_MAX ?? 5) || 0);
+const CONTINUE_DELAY = Math.max(0, Number(process.env.THINKING_CONTINUE_DELAY_MS ?? 750) || 0);
+const CONTINUE_PROMPT =
+  process.env.THINKING_CONTINUE_PROMPT ||
+  "continue. Reminder: always write at least one sentence before calling a tool; never emit a tool call with no text.";
+const RETRY_ON_ERROR = process.env.THINKING_RETRY_ON_ERROR !== "0";
+
+const THINKING_400 = /content\[\]\.thinking|thinking mode must be passed back/i;
+
+// Injected per user turn as model context — never written to any file.
+const RULE =
+  process.env.THINKING_RULE ||
+  "Tool-call style: always write at least one sentence before calling a tool; never emit a tool call with no text.";
+
+// On by default: provider env does not reach extension processes, so it cannot
+// be auto-detected. Disable with THINKING_RULE_DISABLE=1.
+const RULE_ENABLED = process.env.THINKING_RULE_DISABLE !== "1";
+
+const ruledSessions = new Map();
+const RULE_MAX = Math.max(1, Number(process.env.THINKING_RULE_MAX ?? 3) || 3);
+
+/** Injected once per session, then only after a relapse into a text-less tool turn. */
+function ruleState(id) {
+  let s = ruledSessions.get(id);
+  if (!s) ruledSessions.set(id, (s = { injected: 0, relapse: false }));
+  return s;
+}
+
+const continues = new Map();
+function used(id) {
+  return continues.get(id) ?? 0;
+}
+
+function log(text) {
+  try {
+    appendFileSync(LOG_FILE, `${new Date().toISOString()} ${text}\n`);
+  } catch {
+    /* logging must never break the session */
+  }
+}
+
+/** `error` arrives as a string in the event, an object in the hook input. */
+function errorText(error) {
+  if (typeof error === "string") return error;
+  if (error && typeof error === "object") return `${error.message ?? ""} ${error.stack ?? ""}`;
+  return String(error ?? "");
+}
+
+const session = await joinSession({
+  hooks: {
+    handlers: {
+      onUserPromptSubmitted(input, invocation) {
+        if (!RULE_ENABLED) return;
+        const s = ruleState(invocation.sessionId);
+        const first = s.injected === 0;
+        if (!first && !s.relapse) return;
+        if (s.injected >= RULE_MAX) return;
+
+        s.injected += 1;
+        s.relapse = false;
+        log(`rule injected ${s.injected}/${RULE_MAX} for ${invocation.sessionId} (${first ? "first turn" : "relapse"})`);
+        return { additionalContext: RULE };
+      },
+
+      onErrorOccurred(input, invocation) {
+        const text = errorText(input.error);
+        if (!THINKING_400.test(text)) return;
+        log(`errorOccurred armed :: ${text.slice(0, 140)}`);
+        if (!RETRY_ON_ERROR) return;
+        // Accepted by the CLI but observed not to re-issue the call; harmless.
+        return { errorHandling: "retry", retryCount: 1 };
+      },
+    },
+  },
+});
+
+const sessionId = session.sessionId;
+
+async function nudge(reason) {
+  const n = used(sessionId);
+  if (n >= CONTINUE_MAX) {
+    log(`nudge skipped — budget exhausted (${n}/${CONTINUE_MAX})`);
+    return;
+  }
+  continues.set(sessionId, n + 1);
+  log(`nudge ${n + 1}/${CONTINUE_MAX} in ${CONTINUE_DELAY}ms (${reason})`);
+  await new Promise((r) => setTimeout(r, CONTINUE_DELAY));
+  try {
+    const id = await session.send(CONTINUE_PROMPT);
+    log(`nudge sent messageId=${id}`);
+  } catch (e) {
+    log(`nudge failed: ${e?.message ?? e}`);
+  }
+}
+
+session.on((event) => {
+  if (event?.type === "session.error") {
+    const text = errorText(event.data?.message ?? event.data?.error ?? "");
+    if (THINKING_400.test(text)) void nudge("session.error");
+    return;
+  }
+
+  // Real prose means the session recovered — give the budget back.
+  if (event?.type === "assistant.message") {
+    const text = String(event.data?.content ?? "").trim();
+    const s = ruleState(sessionId);
+    if (text.length > 0) {
+      continues.set(sessionId, 0);
+    } else if (s.injected > 0) {
+      // Relapse into a text-less tool turn: re-arm the reminder for next turn.
+      s.relapse = true;
+    }
+  }
+});
+
+log(
+  `joined session ${sessionId} (continue max ${CONTINUE_MAX}, delay ${CONTINUE_DELAY}ms, rule ${RULE_ENABLED ? "on" : "off"})`,
+);

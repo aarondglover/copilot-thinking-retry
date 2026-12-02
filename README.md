@@ -1,0 +1,150 @@
+# copilot-thinking-retry
+
+A [Copilot CLI](https://docs.github.com/copilot/how-tos/copilot-cli) **extension** that survives this error when you use a BYOK / BYOM endpoint that speaks the Anthropic Messages API:
+
+```
+400 The `content[].thinking` in the thinking mode must be passed back to the API.
+```
+
+It is a **workaround, not a fix.** It does not stop the provider or the CLI from producing the error. It stops the error leaving your session dead.
+
+---
+
+## Who this is for
+
+You are hitting this 400 and you are using an **Anthropic-compatible endpoint with extended thinking enabled** — a proxy, a gateway, or a provider exposing `/v1/messages` with a thinking-capable model.
+
+That is the whole audience. If your provider does not use the Anthropic Messages protocol, or does not use thinking blocks, this error does not apply to you and this extension does nothing.
+
+> **This is not "all BYOK is broken".** It is a specific protocol-compatibility failure, and it is reproducible.
+
+## Why the error happens
+
+With thinking enabled, the assistant's reply contains a `thinking` block. When Copilot CLI replays conversation history on the next request, that history must carry those blocks back to the API or the API rejects the request outright.
+
+The failure correlates almost perfectly with one shape: an assistant turn whose `content` is **empty** but which issued a **tool call** — a pure `tool_use` turn with no prose. In measurements taken while developing this (880 occurrences in real session logs), **100%** of the 400s followed exactly that shape, and **zero** followed a turn that contained any text.
+
+So the practical trigger is:
+
+- thinking mode on
+- the model emits a tool call with no accompanying sentence
+- history replay reconstitutes that turn without its thinking block
+- next request → `400`
+
+## What the extension does
+
+Two independent behaviours. Both are on by default.
+
+| | Trigger | Action |
+|---|---|---|
+| **Recovery** | The CLI raises `session.error` with the thinking-400 signature | Waits briefly, then sends `continue` as a fresh user message so the session resumes instead of sitting dead |
+| **Prevention** | First user turn of a session, and again after any relapse into a text-less tool turn | Injects one line of context telling the model to write a sentence before calling a tool |
+
+The reminder is **not** per-call. It is injected once per session, then only re-armed if the bad shape reappears (max 3 injections per session by default).
+
+Nothing is ever written to your `copilot-instructions.md` or any repo file. The reminder exists only in request context.
+
+## Install
+
+Requirements: Copilot CLI with extensions enabled (`--experimental`, or `/settings experimental on` — if you already have `"experimental": true` in `settings.json`, you're set).
+
+### Windows (PowerShell)
+
+```powershell
+git clone https://github.com/aarondglover/copilot-thinking-retry "$env:USERPROFILE\.copilot\extensions\thinking-retry"
+```
+
+### macOS / Linux
+
+```bash
+git clone https://github.com/aarondglover/copilot-thinking-retry ~/.copilot/extensions/thinking-retry
+```
+
+The folder name matters — it must be `thinking-retry`, and `extension.mjs` must sit directly inside it:
+
+```
+~/.copilot/extensions/
+└── thinking-retry/
+    └── extension.mjs
+```
+
+**Manual install instead of clone:** create that folder, drop `extension.mjs` in it. That's the entire install.
+
+### First run
+
+Extensions load at session start. Start a **new** interactive session, or restart / `--resume` an existing one. You'll be asked once to trust the folder and approve the launch; the approval is remembered.
+
+Verify it's live:
+
+```powershell
+Get-Content "$env:USERPROFILE\.copilot\thinking-retry.log" -Tail 5
+```
+
+```bash
+tail -5 ~/.copilot/thinking-retry.log
+```
+
+A healthy start looks like:
+
+```
+2026-01-01T00:00:00.000Z joined session <id> (continue max 5, delay 750ms, rule on)
+2026-01-01T00:00:00.100Z rule injected 1/3 for <id> (first turn)
+```
+
+And when a 400 is caught and recovered:
+
+```
+2026-01-01T00:00:10.000Z errorOccurred armed :: ... content[].thinking ...
+2026-01-01T00:00:10.010Z nudge 1/5 in 750ms (session.error)
+2026-01-01T00:00:10.900Z nudge sent messageId=<id>
+```
+
+## Tuning
+
+Set these as environment variables — in your shell, or in `settings.json` under `env`:
+
+```json
+{
+  "experimental": true,
+  "env": {
+    "THINKING_CONTINUE_MAX": "5"
+  }
+}
+```
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `THINKING_CONTINUE_MAX` | `5` | Continues per session. `0` disables recovery entirely. |
+| `THINKING_CONTINUE_DELAY_MS` | `750` | Pause before nudging, letting the failed turn unwind. |
+| `THINKING_CONTINUE_PROMPT` | `continue. Reminder: …` | Text sent as the nudge. |
+| `THINKING_RETRY_ON_ERROR` | on | `0` disables the (futile, see below) `retry` decision. |
+| `THINKING_RULE_MAX` | `3` | Max reminder injections per session. |
+| `THINKING_RULE_DISABLE` | off | `1` stops prevention entirely. |
+| `THINKING_RULE` | one sentence | Your own reminder text. |
+
+Kill switch without uninstalling:
+
+```powershell
+$env:THINKING_CONTINUE_MAX = "0"
+```
+
+## Limitations — measured, not assumed
+
+- **Prompt mode cannot be rescued.** With `copilot -p`, the process exits on the error before the delayed nudge can fire. The nudge is armed and then dropped. Only a session that outlives the error — i.e. interactive — recovers.
+- **It's mitigation, not a cure.** The 400 is about replayed history. If the same replay is still missing its thinking blocks, the continued turn can fail again, up to the continue cap.
+- **`retry`, `skip` and agent-stop hooks are inert** for this error class. The CLI accepts `{ errorHandling: "retry" }` and still kills the turn; `agentStop` does not fire after an error abort. Those code paths are retained only in case a future build honours them.
+- **It costs tokens.** A nudge is a real message. Prevention adds a small amount of context once per session.
+
+## Uninstall
+
+```powershell
+Remove-Item -Recurse -Force "$env:USERPROFILE\.copilot\extensions\thinking-retry"
+```
+
+```bash
+rm -rf ~/.copilot/extensions/thinking-retry
+```
+
+## Status
+
+This exists because the correct fix belongs upstream. If you're hitting this error, it's worth reporting to whoever provides your endpoint — history replay should preserve thinking blocks for thinking-enabled models — and to GitHub if you believe the CLI's replay handling is at fault.
