@@ -40,9 +40,10 @@
 //   THINKING_RULE_DISABLE       "1" stops the per-turn rule injection
 //   THINKING_LOG                "0" turns the diagnostic log off entirely
 //   THINKING_LOG_MAX_BYTES      rotate to <log>.1 past this size (default 1000000, 0 = never)
+//   THINKING_LOG_KEEP           previous files to keep (default 1; 0 = truncate, single file)
 
 import { joinSession } from "@microsoft/copilot-sdk/extension";
-import { appendFileSync, renameSync, statSync } from "node:fs";
+import { appendFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -57,6 +58,12 @@ const LOG_MAX_BYTES =
   LOG_MAX_BYTES_RAW === "" || !Number.isFinite(Number(LOG_MAX_BYTES_RAW))
     ? 1_000_000
     : Math.max(0, Number(LOG_MAX_BYTES_RAW));
+// Previous files to keep: 0 truncates in place (single file), n keeps .1 .. .n
+const LOG_KEEP_RAW = String(process.env.THINKING_LOG_KEEP ?? "").trim();
+const LOG_KEEP =
+  LOG_KEEP_RAW === "" || !Number.isFinite(Number(LOG_KEEP_RAW))
+    ? 1
+    : Math.max(0, Math.floor(Number(LOG_KEEP_RAW)));
 
 // "inf", "infinity" or -1 = uncapped. 0 disables recovery. Blank or unrecognised values
 // fall back to the default rather than silently disabling recovery.
@@ -112,7 +119,20 @@ function log(text) {
       } catch {
         /* first write */
       }
-      if (size > LOG_MAX_BYTES) renameSync(LOG_FILE, `${LOG_FILE}.1`);
+      if (size > LOG_MAX_BYTES) {
+        if (LOG_KEEP === 0) {
+          writeFileSync(LOG_FILE, "");
+        } else {
+          for (let i = LOG_KEEP; i > 1; i -= 1) {
+            try {
+              renameSync(`${LOG_FILE}.${i - 1}`, `${LOG_FILE}.${i}`);
+            } catch {
+              /* gap in the chain */
+            }
+          }
+          renameSync(LOG_FILE, `${LOG_FILE}.1`);
+        }
+      }
     }
     appendFileSync(LOG_FILE, `${new Date().toISOString()} ${text}\n`);
   } catch {

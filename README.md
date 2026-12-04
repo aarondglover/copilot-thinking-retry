@@ -129,7 +129,8 @@ runaway.
 | `THINKING_RULE_DISABLE` | off | `1` stops the per-turn reminder. Recommended: 21 of 36 injections were followed by a relapse, so the reminder does not prevent what it targets. |
 | `THINKING_RULE` | one sentence | Your own reminder text. |
 | `THINKING_LOG` | on | `0` turns the diagnostic log off entirely. |
-| `THINKING_LOG_MAX_BYTES` | `1000000` | Rotate to `thinking-retry.log.1` once the log exceeds this size. One previous file is kept, so on-disk use is bounded at ~2× this. `0` = never rotate. |
+| `THINKING_LOG_MAX_BYTES` | `1000000` | Rotate once the log exceeds this size. `0` = never rotate. |
+| `THINKING_LOG_KEEP` | `1` | Previous files to keep (`thinking-retry.log.1` … `.n`). `0` truncates in place, so exactly **one** file ever exists. |
 
 Kill switch without uninstalling:
 
