@@ -34,7 +34,7 @@
 //                               message, so a nudge that elicits a reply never exhausts it:
 //                               this bounds silent loops only.
 //   THINKING_CONTINUE_DELAY_MS  pause before nudging (default 750)
-//   THINKING_CONTINUE_PROMPT    text to send (default: the reminder string below, not "continue")
+//   THINKING_CONTINUE_PROMPT    text to send (default: qualified continue, see CONTINUE_PROMPT)
 //   THINKING_RETRY_ON_ERROR     "0" disables the (futile) retry decision
 //   THINKING_RULE_MAX           rule injections per session (default 3)
 //   THINKING_RULE_DISABLE       "1" stops the per-turn rule injection
@@ -80,7 +80,7 @@ const CONTINUE_MAX =
 const CONTINUE_DELAY = Math.max(0, Number(process.env.THINKING_CONTINUE_DELAY_MS ?? 750) || 0);
 const CONTINUE_PROMPT =
   process.env.THINKING_CONTINUE_PROMPT ||
-  "continue. Reminder: always write at least one sentence before calling a tool; never emit a tool call with no text.";
+  "continue, but only if you are not finished - the previous turn was cut off by a transport error, not by anything wrong in your output. If your instruction was already complete, reply with one short sentence and stop.";
 const RETRY_ON_ERROR = process.env.THINKING_RETRY_ON_ERROR !== "0";
 
 const THINKING_400 = /content\[\]\.thinking|thinking mode must be passed back/i;

@@ -108,7 +108,7 @@ A ready-to-paste block lives in [`settings.sample.json`](settings.sample.json):
 {
   "experimental": true,
   "env": {
-    "THINKING_CONTINUE_PROMPT": "(automated harness message) Your previous turn was cut off by a transport 400, not by an error in your output - no work was lost and the transcript is intact. Resume the instruction you were already executing from exactly where it stopped. Do not start new work, do not redo completed steps, and do not summarise. If that instruction was already finished, reply with one short sentence and stop.",
+    "THINKING_CONTINUE_PROMPT": "continue, but only if you are not finished - the previous turn was cut off by a transport error, not by anything wrong in your output. If your instruction was already complete, reply with one short sentence and stop.",
     "THINKING_RULE_DISABLE": "1"
   }
 }
@@ -125,7 +125,7 @@ what keeps a long autonomous run alive without turning one 400 into a runaway.
 |---|---|---|
 | `THINKING_CONTINUE_MAX` | `5` | Attempts per session. `-1`, `inf` or `infinity` = uncapped; `0` disables recovery entirely. The counter **resets on any non-empty `assistant.message`**, so a nudge that elicits a reply never exhausts the budget anyway — this bounds silent loops, not chatty ones. |
 | `THINKING_CONTINUE_DELAY_MS` | `750` | Pause before nudging, letting the failed turn unwind. |
-| `THINKING_CONTINUE_PROMPT` | `continue. Reminder: …` | Text sent as the nudge. |
+| `THINKING_CONTINUE_PROMPT` | qualified `continue` | Text sent as the nudge. Default resumes only when the instruction is unfinished; see below. |
 | `THINKING_RETRY_ON_ERROR` | on | `0` disables the (futile, see below) `retry` decision. |
 | `THINKING_RULE_MAX` | `3` | Max reminder injections per session. |
 | `THINKING_RULE_DISABLE` | off | `1` stops the per-turn reminder. Recommended: 21 of 36 injections were followed by a relapse, so the reminder does not prevent what it targets. |
