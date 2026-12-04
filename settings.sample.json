@@ -2,7 +2,7 @@
   "$comment": "Paste the env block into ~/.copilot/settings.json. See README.md > Tuning.",
   "experimental": true,
   "env": {
-    "THINKING_CONTINUE_PROMPT": "(automated harness message) Your previous turn was cut off by a transport 400, not by anything wrong in your output - no work was lost. Take no action: do not resume, re-run, or summarise, and do not call tools. Reply with one short sentence only.",
+    "THINKING_CONTINUE_PROMPT": "(automated harness message) Your previous turn was cut off by a transport 400, not by an error in your output - no work was lost and the transcript is intact. Resume the instruction you were already executing from exactly where it stopped. Do not start new work, do not redo completed steps, and do not summarise. If that instruction was already finished, reply with one short sentence and stop.",
     "THINKING_RULE_DISABLE": "1"
   }
 }

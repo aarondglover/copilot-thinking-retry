@@ -108,16 +108,18 @@ A ready-to-paste block lives in [`settings.sample.json`](settings.sample.json):
 {
   "experimental": true,
   "env": {
-    "THINKING_CONTINUE_PROMPT": "(automated harness message) Your previous turn was cut off by a transport 400, not by anything wrong in your output - no work was lost. Take no action: do not resume, re-run, or summarise, and do not call tools. Reply with one short sentence only.",
+    "THINKING_CONTINUE_PROMPT": "(automated harness message) Your previous turn was cut off by a transport 400, not by an error in your output - no work was lost and the transcript is intact. Resume the instruction you were already executing from exactly where it stopped. Do not start new work, do not redo completed steps, and do not summarise. If that instruction was already finished, reply with one short sentence and stop.",
     "THINKING_RULE_DISABLE": "1"
   }
 }
 ```
 
-The prompt matters more than it looks. Default `continue` tells the model to resume, which
-invites it to invent the next step after a spurious 400. The wording above instead states
-that nothing was lost and forbids re-running, so a failed turn costs one line rather than a
-runaway.
+The prompt matters more than it looks. Plain `continue` invites the model to invent the next
+step even when the previous instruction had already finished. The wording above instead does
+three things: it says the 400 was transport-level (so the model does not try to "fix" output
+that was fine), it resumes an unfinished instruction from where it stopped, and it refuses new
+work or re-runs. That distinction — *unfinished instruction* versus *nothing outstanding* — is
+what keeps a long autonomous run alive without turning one 400 into a runaway.
 
 | Variable | Default | Meaning |
 |---|---|---|
