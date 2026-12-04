@@ -38,14 +38,25 @@
 //   THINKING_RETRY_ON_ERROR     "0" disables the (futile) retry decision
 //   THINKING_RULE_MAX           rule injections per session (default 3)
 //   THINKING_RULE_DISABLE       "1" stops the per-turn rule injection
+//   THINKING_LOG                "0" turns the diagnostic log off entirely
+//   THINKING_LOG_MAX_BYTES      rotate to <log>.1 past this size (default 1000000, 0 = never)
 
 import { joinSession } from "@microsoft/copilot-sdk/extension";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, renameSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
 const COPILOT_HOME = process.env.COPILOT_HOME || join(homedir(), ".copilot");
 const LOG_FILE = join(COPILOT_HOME, "thinking-retry.log");
+
+// Logging stays on by default: it is the only way to diagnose this bug class.
+// Bound it instead of disabling it. THINKING_LOG=0 turns it off; 0 bytes never rotates.
+const LOG_ENABLED = process.env.THINKING_LOG !== "0";
+const LOG_MAX_BYTES_RAW = String(process.env.THINKING_LOG_MAX_BYTES ?? "").trim();
+const LOG_MAX_BYTES =
+  LOG_MAX_BYTES_RAW === "" || !Number.isFinite(Number(LOG_MAX_BYTES_RAW))
+    ? 1_000_000
+    : Math.max(0, Number(LOG_MAX_BYTES_RAW));
 
 // "inf", "infinity" or -1 = uncapped. 0 disables recovery. Blank or unrecognised values
 // fall back to the default rather than silently disabling recovery.
@@ -92,7 +103,17 @@ function used(id) {
 }
 
 function log(text) {
+  if (!LOG_ENABLED) return;
   try {
+    if (LOG_MAX_BYTES > 0) {
+      let size = 0;
+      try {
+        size = statSync(LOG_FILE).size;
+      } catch {
+        /* first write */
+      }
+      if (size > LOG_MAX_BYTES) renameSync(LOG_FILE, `${LOG_FILE}.1`);
+    }
     appendFileSync(LOG_FILE, `${new Date().toISOString()} ${text}\n`);
   } catch {
     /* logging must never break the session */
