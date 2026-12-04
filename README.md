@@ -156,6 +156,7 @@ selection is effectively off.
 | `THINKING_LOG` | on | `0` turns the diagnostic log off entirely. |
 | `THINKING_LOG_MAX_BYTES` | `1000000` | Rotate once the log exceeds this size. `0` = never rotate. |
 | `THINKING_LOG_KEEP` | `1` | Previous files to keep (`thinking-retry.log.1` … `.n`). `0` truncates in place, so exactly **one** file ever exists. |
+| `THINKING_FORCE_MODE` | unset | `result`, `tool` or `idle` pins every nudge to that mode. Testing only — it bypasses the evidence-based selection. |
 
 Kill switch without uninstalling:
 

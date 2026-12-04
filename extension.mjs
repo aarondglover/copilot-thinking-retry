@@ -37,6 +37,7 @@
 //   THINKING_CONTINUE_PROMPT    overrides ALL modes with one fixed string
 //   THINKING_PROMPT_RESULT      nudge when a tool result came back but was never consumed
 //   THINKING_PROMPT_TOOL        nudge when a tool call started but never completed
+//   THINKING_FORCE_MODE         result|tool|idle - pins a mode for testing only
 //   THINKING_RETRY_ON_ERROR     "0" disables the (futile) retry decision
 //   THINKING_RULE_MAX           rule injections per session (default 3)
 //   THINKING_RULE_DISABLE       "1" stops the per-turn rule injection
@@ -132,6 +133,13 @@ function flightState(id) {
 }
 
 function pickPrompt(id) {
+  const forced = String(process.env.THINKING_FORCE_MODE ?? "").trim().toLowerCase();
+  if (forced === "result" || forced === "tool" || forced === "idle") {
+    return {
+      mode: `${forced}-forced`,
+      text: forced === "result" ? PROMPT_RESULT : forced === "tool" ? PROMPT_TOOL : CONTINUE_PROMPT,
+    };
+  }
   if (process.env.THINKING_CONTINUE_PROMPT) return { mode: "custom", text: CONTINUE_PROMPT };
   const s = inFlight.get(id);
   if (s?.completed) return { mode: "result", text: PROMPT_RESULT };
