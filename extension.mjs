@@ -29,9 +29,12 @@
 //    them.
 //
 // Tunables (settings.json "env" or the shell):
-//   THINKING_CONTINUE_MAX       continues per session (default 5, 0 = off)
+//   THINKING_CONTINUE_MAX       attempts per session (default 5, 0 = off). The counter
+//                               resets on every non-empty assistant message, so a nudge
+//                               that elicits a reply never exhausts it: this bounds silent
+//                               loops only.
 //   THINKING_CONTINUE_DELAY_MS  pause before nudging (default 750)
-//   THINKING_CONTINUE_PROMPT    text to send (default "continue")
+//   THINKING_CONTINUE_PROMPT    text to send (default: the reminder string below, not "continue")
 //   THINKING_RETRY_ON_ERROR     "0" disables the (futile) retry decision
 //   THINKING_RULE_MAX           rule injections per session (default 3)
 //   THINKING_RULE_DISABLE       "1" stops the per-turn rule injection

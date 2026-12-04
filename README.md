@@ -101,25 +101,32 @@ And when a 400 is caught and recovered:
 
 ## Tuning
 
-Set these as environment variables — in your shell, or in `settings.json` under `env`:
+Set these as environment variables — in your shell, or in `settings.json` under `env`.
+A ready-to-paste block lives in [`settings.sample.json`](settings.sample.json):
 
 ```json
 {
   "experimental": true,
   "env": {
-    "THINKING_CONTINUE_MAX": "5"
+    "THINKING_CONTINUE_PROMPT": "(automated harness message) Your previous turn was cut off by a transport 400, not by anything wrong in your output - no work was lost. Take no action: do not resume, re-run, or summarise, and do not call tools. Reply with one short sentence only.",
+    "THINKING_RULE_DISABLE": "1"
   }
 }
 ```
 
+The prompt matters more than it looks. Default `continue` tells the model to resume, which
+invites it to invent the next step after a spurious 400. The wording above instead states
+that nothing was lost and forbids re-running, so a failed turn costs one line rather than a
+runaway.
+
 | Variable | Default | Meaning |
 |---|---|---|
-| `THINKING_CONTINUE_MAX` | `5` | Continues per session. `0` disables recovery entirely. |
+| `THINKING_CONTINUE_MAX` | `5` | Attempts per session. The counter **resets on any non-empty `assistant.message`**, so a nudge that elicits a reply never exhausts it — it bounds silent loops only, not chatty ones. `0` disables recovery entirely. |
 | `THINKING_CONTINUE_DELAY_MS` | `750` | Pause before nudging, letting the failed turn unwind. |
 | `THINKING_CONTINUE_PROMPT` | `continue. Reminder: …` | Text sent as the nudge. |
 | `THINKING_RETRY_ON_ERROR` | on | `0` disables the (futile, see below) `retry` decision. |
 | `THINKING_RULE_MAX` | `3` | Max reminder injections per session. |
-| `THINKING_RULE_DISABLE` | off | `1` stops prevention entirely. |
+| `THINKING_RULE_DISABLE` | off | `1` stops the per-turn reminder. Recommended: 21 of 36 injections were followed by a relapse, so the reminder does not prevent what it targets. |
 | `THINKING_RULE` | one sentence | Your own reminder text. |
 
 Kill switch without uninstalling:
@@ -128,10 +135,32 @@ Kill switch without uninstalling:
 $env:THINKING_CONTINUE_MAX = "0"
 ```
 
+## Root cause
+
+Not an upstream fault. The CLI drops `reasoningBlocks` / `reasoningOpaque` when it
+synthesizes an assistant turn, then replays that turn while thinking mode is still enabled.
+The Anthropic-shaped contract requires thinking blocks to be replayed verbatim — they carry
+an opaque signature — so the request is rejected with
+`400 The content[].thinking in the thinking mode must be passed back to the API`.
+
+The trigger is any assistant turn that carries `toolRequests` but no reasoning blocks. That
+includes an empty-output tool call and a shell-completion notification landing at the start
+of a new turn. See [github/copilot-cli#4946](https://github.com/github/copilot-cli/issues/4946).
+
+Two consequences worth stating plainly:
+
+- **This extension cannot prevent it.** Prevention needs the outgoing request body, and
+  extension hooks never see that (`userPromptSubmitted`, `userPromptTransformed` and
+  `errorOccurred` are context- and event-level). Only a wire-level proxy or a CLI-side fix
+  can rewrite the transcript.
+- **Rewriting `thinking` to `""` is not a real fix.** It satisfies validation, but the
+  signature is still gone, so earlier reasoning is not restored. It unblocks the request
+  rather than preserving state.
+
 ## Limitations — measured, not assumed
 
 - **Prompt mode cannot be rescued.** With `copilot -p`, the process exits on the error before the delayed nudge can fire. The nudge is armed and then dropped. Only a session that outlives the error — i.e. interactive — recovers.
-- **It's mitigation, not a cure.** The 400 is about replayed history. If the same replay is still missing its thinking blocks, the continued turn can fail again, up to the continue cap.
+- **It's mitigation, not a cure.** The 400 is about replayed history. If the same replay is still missing its thinking blocks, the continued turn fails again — and because the counter resets on every prose reply, `THINKING_CONTINUE_MAX` will not stop a chatty loop. Expect roughly one nudge per 400, which measured at 208 nudges to 209 errors in one corpus.
 - **`retry`, `skip` and agent-stop hooks are inert** for this error class. The CLI accepts `{ errorHandling: "retry" }` and still kills the turn; `agentStop` does not fire after an error abort. Those code paths are retained only in case a future build honours them.
 - **It costs tokens.** A nudge is a real message. Prevention adds a small amount of context once per session.
 
