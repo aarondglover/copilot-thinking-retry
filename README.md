@@ -121,7 +121,7 @@ runaway.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `THINKING_CONTINUE_MAX` | `5` | Attempts per session. The counter **resets on any non-empty `assistant.message`**, so a nudge that elicits a reply never exhausts it — it bounds silent loops only, not chatty ones. `0` disables recovery entirely. |
+| `THINKING_CONTINUE_MAX` | `5` | Attempts per session. `-1`, `inf` or `infinity` = uncapped; `0` disables recovery entirely. The counter **resets on any non-empty `assistant.message`**, so a nudge that elicits a reply never exhausts the budget anyway — this bounds silent loops, not chatty ones. |
 | `THINKING_CONTINUE_DELAY_MS` | `750` | Pause before nudging, letting the failed turn unwind. |
 | `THINKING_CONTINUE_PROMPT` | `continue. Reminder: …` | Text sent as the nudge. |
 | `THINKING_RETRY_ON_ERROR` | on | `0` disables the (futile, see below) `retry` decision. |

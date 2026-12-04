@@ -29,10 +29,10 @@
 //    them.
 //
 // Tunables (settings.json "env" or the shell):
-//   THINKING_CONTINUE_MAX       attempts per session (default 5, 0 = off). The counter
-//                               resets on every non-empty assistant message, so a nudge
-//                               that elicits a reply never exhausts it: this bounds silent
-//                               loops only.
+//   THINKING_CONTINUE_MAX       attempts per session (default 5). -1/inf = uncapped,
+//                               0 = off. The counter resets on every non-empty assistant
+//                               message, so a nudge that elicits a reply never exhausts it:
+//                               this bounds silent loops only.
 //   THINKING_CONTINUE_DELAY_MS  pause before nudging (default 750)
 //   THINKING_CONTINUE_PROMPT    text to send (default: the reminder string below, not "continue")
 //   THINKING_RETRY_ON_ERROR     "0" disables the (futile) retry decision
@@ -47,7 +47,18 @@ import { join } from "node:path";
 const COPILOT_HOME = process.env.COPILOT_HOME || join(homedir(), ".copilot");
 const LOG_FILE = join(COPILOT_HOME, "thinking-retry.log");
 
-const CONTINUE_MAX = Math.max(0, Number(process.env.THINKING_CONTINUE_MAX ?? 5) || 0);
+// "inf", "infinity" or -1 = uncapped. 0 disables recovery. Blank or unrecognised values
+// fall back to the default rather than silently disabling recovery.
+const CONTINUE_MAX_RAW = String(process.env.THINKING_CONTINUE_MAX ?? "").trim();
+const CONTINUE_MAX_RAW_NUM = Number(CONTINUE_MAX_RAW);
+const CONTINUE_MAX =
+  CONTINUE_MAX_RAW === ""
+    ? 5
+    : /^(inf|infinity|-1)$/i.test(CONTINUE_MAX_RAW)
+      ? Infinity
+      : Number.isFinite(CONTINUE_MAX_RAW_NUM)
+        ? Math.max(0, CONTINUE_MAX_RAW_NUM)
+        : 5;
 const CONTINUE_DELAY = Math.max(0, Number(process.env.THINKING_CONTINUE_DELAY_MS ?? 750) || 0);
 const CONTINUE_PROMPT =
   process.env.THINKING_CONTINUE_PROMPT ||
