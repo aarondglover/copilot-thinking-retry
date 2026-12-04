@@ -108,11 +108,14 @@ A ready-to-paste block lives in [`settings.sample.json`](settings.sample.json):
 {
   "experimental": true,
   "env": {
-    "THINKING_CONTINUE_PROMPT": "continue, but only if you are not finished - the previous turn was cut off by a transport error, not by anything wrong in your output. If your instruction was already complete, reply with one short sentence and stop.",
     "THINKING_RULE_DISABLE": "1"
   }
 }
 ```
+
+Note what is *not* there: `THINKING_CONTINUE_PROMPT`. Setting it forces one fixed string for
+every nudge and therefore **disables** the three-mode selection below. Rely on the built-in
+default instead unless you specifically want a single unconditional message.
 
 The prompt matters more than it looks. Plain `continue` invites the model to invent the next
 step even when the previous instruction had already finished. The wording above instead does

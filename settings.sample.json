@@ -1,8 +1,7 @@
 {
-  "$comment": "Paste the env block into ~/.copilot/settings.json. See README.md > Tuning.",
+  "$comment": "Paste the env block into ~/.copilot/settings.json. See README.md > Tuning. Deliberately does NOT set THINKING_CONTINUE_PROMPT, because that override disables the three-mode nudge selection.",
   "experimental": true,
   "env": {
-    "THINKING_CONTINUE_PROMPT": "continue, but only if you are not finished - the previous turn was cut off by a transport error, not by anything wrong in your output. If your instruction was already complete, reply with one short sentence and stop.",
     "THINKING_RULE_DISABLE": "1"
   }
 }
