@@ -121,6 +121,26 @@ that was fine), it resumes an unfinished instruction from where it stopped, and 
 work or re-runs. That distinction — *unfinished instruction* versus *nothing outstanding* — is
 what keeps a long autonomous run alive without turning one 400 into a runaway.
 
+### How the nudge is chosen
+
+The 400 says nothing about what was in flight, so the extension reads that from the event
+stream and sends one of three fixed strings. All three end in "stop if nothing is outstanding",
+so a wrong guess costs a sentence rather than a tool run.
+
+| Evidence at error time | Mode | Nudge |
+|---|---|---|
+| `tool.execution_complete` after the last `assistant.message` | `result` | act on that result |
+| `tool.execution_start` with no matching completion | `tool` | re-run only if safe, else resume |
+| neither | `idle` | qualified `continue` |
+
+Override individually with `THINKING_PROMPT_RESULT` / `THINKING_PROMPT_TOOL`; setting
+`THINKING_CONTINUE_PROMPT` forces one string for every mode.
+
+The log records `mode=result|tool|idle` on each nudge, plus a one-off
+`event stream: tool events visible to extension` per session. If that line never appears, the
+extension is not receiving tool events — every nudge will fall back to `idle`, and the mode
+selection is effectively off.
+
 | Variable | Default | Meaning |
 |---|---|---|
 | `THINKING_CONTINUE_MAX` | `5` | Attempts per session. `-1`, `inf` or `infinity` = uncapped; `0` disables recovery entirely. The counter **resets on any non-empty `assistant.message`**, so a nudge that elicits a reply never exhausts the budget anyway — this bounds silent loops, not chatty ones. |

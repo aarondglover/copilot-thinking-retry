@@ -34,7 +34,9 @@
 //                               message, so a nudge that elicits a reply never exhausts it:
 //                               this bounds silent loops only.
 //   THINKING_CONTINUE_DELAY_MS  pause before nudging (default 750)
-//   THINKING_CONTINUE_PROMPT    text to send (default: qualified continue, see CONTINUE_PROMPT)
+//   THINKING_CONTINUE_PROMPT    overrides ALL modes with one fixed string
+//   THINKING_PROMPT_RESULT      nudge when a tool result came back but was never consumed
+//   THINKING_PROMPT_TOOL        nudge when a tool call started but never completed
 //   THINKING_RETRY_ON_ERROR     "0" disables the (futile) retry decision
 //   THINKING_RULE_MAX           rule injections per session (default 3)
 //   THINKING_RULE_DISABLE       "1" stops the per-turn rule injection
@@ -81,6 +83,16 @@ const CONTINUE_DELAY = Math.max(0, Number(process.env.THINKING_CONTINUE_DELAY_MS
 const CONTINUE_PROMPT =
   process.env.THINKING_CONTINUE_PROMPT ||
   "continue, but only if you are not finished - the previous turn was cut off by a transport error, not by anything wrong in your output. If your instruction was already complete, reply with one short sentence and stop.";
+// Evidence-based nudges. The 400 itself says nothing about what was in flight, but the
+// event stream does: a tool result that came back and was never consumed, a tool call that
+// started and never completed, or neither. An explicit THINKING_CONTINUE_PROMPT still wins.
+const PROMPT_RESULT =
+  process.env.THINKING_PROMPT_RESULT ||
+  "continue - the transport dropped your last turn after a tool result came back. Act on that result now. Do not start new work or repeat completed steps. If it is already handled, reply with one short sentence and stop.";
+const PROMPT_TOOL =
+  process.env.THINKING_PROMPT_TOOL ||
+  "continue - the transport dropped your last turn while a tool call was still running, so its outcome is unknown. Re-run that call only if it is safe to repeat; otherwise resume from it. Do not start new work. If nothing is outstanding, reply with one short sentence and stop.";
+
 const RETRY_ON_ERROR = process.env.THINKING_RETRY_ON_ERROR !== "0";
 
 const THINKING_400 = /content\[\]\.thinking|thinking mode must be passed back/i;
@@ -107,6 +119,24 @@ function ruleState(id) {
 const continues = new Map();
 function used(id) {
   return continues.get(id) ?? 0;
+}
+
+// What was in flight when the transport error hit. Reset by every assistant.message,
+// because a reply means anything earlier was consumed.
+const inFlight = new Map();
+let TOOL_EVENTS_SEEN = false;
+function flightState(id) {
+  let s = inFlight.get(id);
+  if (!s) inFlight.set(id, (s = { started: false, completed: false, tool: "" }));
+  return s;
+}
+
+function pickPrompt(id) {
+  if (process.env.THINKING_CONTINUE_PROMPT) return { mode: "custom", text: CONTINUE_PROMPT };
+  const s = inFlight.get(id);
+  if (s?.completed) return { mode: "result", text: PROMPT_RESULT };
+  if (s?.started) return { mode: "tool", text: PROMPT_TOOL };
+  return { mode: "idle", text: CONTINUE_PROMPT };
 }
 
 function log(text) {
@@ -177,32 +207,54 @@ const session = await joinSession({
 
 const sessionId = session.sessionId;
 
-async function nudge(reason) {
+async function nudge(reason, pick = { mode: "idle", text: CONTINUE_PROMPT }) {
   const n = used(sessionId);
   if (n >= CONTINUE_MAX) {
     log(`nudge skipped — budget exhausted (${n}/${CONTINUE_MAX})`);
     return;
   }
   continues.set(sessionId, n + 1);
-  log(`nudge ${n + 1}/${CONTINUE_MAX} in ${CONTINUE_DELAY}ms (${reason})`);
+  log(`nudge ${n + 1}/${CONTINUE_MAX} in ${CONTINUE_DELAY}ms (${reason}, mode=${pick.mode})`);
   await new Promise((r) => setTimeout(r, CONTINUE_DELAY));
   try {
-    const id = await session.send(CONTINUE_PROMPT);
-    log(`nudge sent messageId=${id}`);
+    const id = await session.send(pick.text);
+    log(`nudge sent messageId=${id} mode=${pick.mode}`);
   } catch (e) {
     log(`nudge failed: ${e?.message ?? e}`);
   }
 }
 
 session.on((event) => {
-  if (event?.type === "session.error") {
+  const type = event?.type;
+
+  if (type === "session.error") {
     const text = errorText(event.data?.message ?? event.data?.error ?? "");
-    if (THINKING_400.test(text)) void nudge("session.error");
+    if (THINKING_400.test(text)) void nudge("session.error", pickPrompt(sessionId));
+    return;
+  }
+
+  if (type === "tool.execution_start") {
+    if (!TOOL_EVENTS_SEEN) {
+      TOOL_EVENTS_SEEN = true;
+      log("event stream: tool events visible to extension");
+    }
+    const f = flightState(sessionId);
+    f.started = true;
+    f.completed = false; // in flight again until it reports back
+    f.tool = String(event.data?.toolName ?? "");
+    return;
+  }
+
+  if (type === "tool.execution_complete") {
+    flightState(sessionId).completed = true;
     return;
   }
 
   // Real prose means the session recovered — give the budget back.
-  if (event?.type === "assistant.message") {
+  if (type === "assistant.message") {
+    // A reply consumes everything before it, so clear the in-flight evidence.
+    inFlight.set(sessionId, { started: false, completed: false, tool: "" });
+
     const text = String(event.data?.content ?? "").trim();
     const s = ruleState(sessionId);
     if (text.length > 0) {
